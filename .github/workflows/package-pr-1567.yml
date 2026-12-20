@@ -15,15 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d538b46304e8d8a4b4b430816b0227c57142a9d2
+          ref: c732d7e818be145dbb78909fe3d03455654fdee4
           persist-credentials: false
-      - name: Build the PR commit for Apple silicon and Intel
+      - name: Build PR 1567 with upstream permission fixes for Apple silicon and Intel
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d538b46304e8d8a4b4b430816b0227c57142a9d2
+          test "$(git rev-parse HEAD)" = c732d7e818be145dbb78909fe3d03455654fdee4
           xcodebuild -version
           make configure
+          echo 'PRODUCT_BUNDLE_IDENTIFIER = com.cloverstd.LinearMouse.PR1567' >> Version.xcconfig
           xcodebuild -project LinearMouse.xcodeproj -scheme LinearMouse \
             -configuration Debug -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
@@ -37,14 +38,15 @@ jobs:
           set -euo pipefail
           stage="$RUNNER_TEMP/stage"
           app="$stage/LinearMouse PR 1567.app"
-          image="LinearMouse-PR1567-d538b46-universal.dmg"
+          image="LinearMouse-PR1567-c732d7e-universal.dmg"
           mkdir -p "$stage"
           ditto "$RUNNER_TEMP/DerivedData/Build/Products/Debug/LinearMouse.app" "$app"
           codesign --verify --strict --deep --verbose=2 "$app"
           codesign -dv --verbose=2 "$app" 2>&1
+          test -f "$app/Contents/Resources/PermissionGuide.mp4"
           lipo "$app/Contents/MacOS/LinearMouse" -verify_arch arm64 x86_64
           file "$app/Contents/MacOS/LinearMouse"
-          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.lujjjh.dev.LinearMouse
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.cloverstd.LinearMouse.PR1567
           plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist"
           ln -s /Applications "$stage/Applications"
           hdiutil create -volname "LinearMouse PR 1567" -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
@@ -52,8 +54,26 @@ jobs:
           shasum -a 256 "$image" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: LinearMouse-PR1567-d538b46-universal
-          path: LinearMouse-PR1567-d538b46-universal.dmg
+          name: LinearMouse-PR1567-c732d7e-universal
+          path: LinearMouse-PR1567-c732d7e-universal.dmg
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+      - name: Run permission setup and pointer regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild test -project LinearMouse.xcodeproj -scheme LinearMouse \
+            -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -onlyUsePackageVersionsFromResolvedFile ENABLE_DEBUG_DYLIB=NO \
+            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            -only-testing:LinearMouseUnitTests/PermissionAuthorizationProgressTests \
+            -only-testing:LinearMouseUnitTests/PermissionGuidePlacementTests \
+            -only-testing:LinearMouseUnitTests/PermissionNamingTests \
+            -only-testing:LinearMouseUnitTests/EventTapRecoveryTests \
+            -only-testing:LinearMouseUnitTests/PointerSpeedModifierTransformerTests \
+            -only-testing:LinearMouseUnitTests/PointerTests \
+            -only-testing:LinearMouseUnitTests/EventTransformerManagerTests/testSpeedModifierObservesMovementOnlyWhileHeldAndRespondsToConfigurationChanges \
+            | tee "$RUNNER_TEMP/tests.log" | tail -n 90
+          grep -E 'Executed [1-9][0-9]* tests?, with 0 failures' "$RUNNER_TEMP/tests.log" | tail -n 1
