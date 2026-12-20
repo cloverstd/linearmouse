@@ -1,0 +1,59 @@
+name: Package LinearMouse PR 1567 for local testing
+
+on:
+  push:
+    branches: [test-build/pr-1567-d538b46]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'cloverstd/linearmouse'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: d538b46304e8d8a4b4b430816b0227c57142a9d2
+          persist-credentials: false
+      - name: Build the PR commit for Apple silicon and Intel
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = d538b46304e8d8a4b4b430816b0227c57142a9d2
+          xcodebuild -version
+          make configure
+          xcodebuild -project LinearMouse.xcodeproj -scheme LinearMouse \
+            -configuration Debug -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO ENABLE_DEBUG_DYLIB=NO \
+            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            -quiet build
+      - name: Verify the app and create a disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          app="$stage/LinearMouse PR 1567.app"
+          image="LinearMouse-PR1567-d538b46-universal.dmg"
+          mkdir -p "$stage"
+          ditto "$RUNNER_TEMP/DerivedData/Build/Products/Debug/LinearMouse.app" "$app"
+          codesign --verify --strict --deep --verbose=2 "$app"
+          codesign -dv --verbose=2 "$app" 2>&1
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/LinearMouse"
+          file "$app/Contents/MacOS/LinearMouse"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.lujjjh.dev.LinearMouse
+          plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "LinearMouse PR 1567" -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
+          hdiutil verify "$image"
+          shasum -a 256 "$image" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LinearMouse-PR1567-d538b46-universal
+          path: LinearMouse-PR1567-d538b46-universal.dmg
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
